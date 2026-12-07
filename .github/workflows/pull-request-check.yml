@@ -25,8 +25,18 @@ jobs:
         if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
         pip install -r requirements-test.txt
 
+    - name: Cache pre-commit hooks
+      uses: actions/cache@v5
+      with:
+        path: ~/.cache/pre-commit
+        key: pre-commit-${{ runner.os }}-${{ matrix.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
+        restore-keys: |
+          pre-commit-${{ runner.os }}-${{ matrix.python-version }}-
+
     - name: Run pre-commit
-      uses: pre-commit/action@v3.0.1
+      run: |
+        pip install pre-commit
+        pre-commit run --all-files --show-diff-on-failure --color=always
 
     - name: Run tests
       run: |

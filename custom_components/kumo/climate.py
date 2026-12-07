@@ -124,7 +124,6 @@ async def async_setup_entry(
     )
 
 
-MAINTENANCE_BUFFER_F = 0.5
 MAINTENANCE_BUFFER_C = 0.3
 
 
@@ -372,7 +371,13 @@ class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
 
     @property
     def hvac_action(self) -> HVACAction | None:
-        """Infer active heating/cooling vs idle state with plateau maintenance buffer."""
+        """Infer active heating/cooling vs idle state with plateau maintenance buffer.
+
+        Compares raw Celsius values from pykumo (roomTemp vs spHeat/spCool) so
+        Fahrenheit rounding and Mitsubishi's setpoint lookup table cannot skew
+        the comparison (for example, when external temperatures are injected in
+        0.1 C steps).
+        """
         mode = self.hvac_mode
         if mode == HVACMode.OFF:
             return HVACAction.OFF
@@ -389,7 +394,7 @@ class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
         if mode == HVACMode.DRY:
             return HVACAction.DRYING
 
-        curr = self.native_current_temperature
+        curr = self._pykumo.get_current_temperature()
         if curr is None:
             # Cannot infer without temperature reading
             if mode == HVACMode.HEAT:
@@ -398,16 +403,11 @@ class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
                 return HVACAction.COOLING
             return HVACAction.IDLE
 
-        # Select buffer according to unit's temperature units
-        buf = (
-            MAINTENANCE_BUFFER_F
-            if self.native_temperature_unit == UnitOfTemperature.FAHRENHEIT
-            else MAINTENANCE_BUFFER_C
-        )
+        buf = MAINTENANCE_BUFFER_C
 
         # 1. Pure Heating
         if mode == HVACMode.HEAT:
-            target = self.native_target_temperature
+            target = self._pykumo.get_heat_setpoint()
             if target is not None:
                 # Inside buffer: still maintaining plateau -> HEATING
                 # Cleared buffer: satisfied -> IDLE
@@ -416,7 +416,7 @@ class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
 
         # 2. Pure Cooling
         if mode == HVACMode.COOL:
-            target = self.native_target_temperature
+            target = self._pykumo.get_cool_setpoint()
             if target is not None:
                 # Inside buffer: still maintaining plateau -> COOLING
                 # Cleared buffer: satisfied -> IDLE
@@ -425,8 +425,8 @@ class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
 
         # 3. Dual Setpoint (Auto / Heat-Cool)
         if mode == HVACMode.HEAT_COOL:
-            target_low = self.native_target_temperature_low
-            target_high = self.native_target_temperature_high
+            target_low = self._pykumo.get_heat_setpoint()
+            target_high = self._pykumo.get_cool_setpoint()
 
             if target_low is not None and curr < target_low + buf:
                 return HVACAction.HEATING
@@ -666,6 +666,7 @@ class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
             celsius,
             response,
         )
+        self._schedule_refresh()
 
     async def _delayed_refresh(self) -> None:
         """Wait briefly for the unit to apply a command, then refresh coordinator state."""
