@@ -26,6 +26,8 @@ What does this mean for you?
 
 ## Installation
 
+**Requirements**: Home Assistant **2026.11.0** or newer is required.
+
 **Note**: Kumo is not included in Home Assistant as an official integration. Instead, the recommended way to install it is through the [Home Assistant Community Store](https://hacs.xyz/) (HACS).
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=dlarrick&repository=hass-kumo&category=integration)
@@ -112,7 +114,7 @@ Entity attributes can tell you more about the current state of the indoor unit, 
 - `current_temperature`: The current ambient temperature, as sensed by the indoor unit. For example, `73`.
 - `temperature`: The target temperature. For example, `77`.
 - `fan_mode`: The current mode for the fan. For example, `auto`.
-- `hvac_action`: The current mode for the unit. For example, `cooling`.
+- `hvac_action`: The current operating action for the unit (for example, `heating`, `cooling`, or `idle`). Note that the Kumo Wi-Fi adapter API does not expose compressor or actual equipment run state: `hvac_action` reports `idle` if the unit sets its `standby` flag, and otherwise estimates calling vs. idle by comparing the unit's `roomTemp` against the active setpoint (in °C, with a 0.3 °C plateau buffer). Because Mitsubishi inverter units use internal hysteresis and variable-speed modulation, `hvac_action` near the setpoint is an estimate rather than a direct indicator of whether the indoor/outdoor equipment is running.
 - `swing_mode`: The current mode for the fan vanes. For example, `auto`.
 - `filter_dirty`: Indicates whether the indoor unit's filter is dirty. For example, `false`. (Not sure how dirty the filter needs to be for this to read `true`, but we've never seen it ourselves.)
 - `defrost`: Whether the unit is in defrost mode. For example, `false`.
