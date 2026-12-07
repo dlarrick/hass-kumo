@@ -26,6 +26,8 @@ What does this mean for you?
 
 ## Installation
 
+**Requirements**: Home Assistant **2026.11.0** or newer is required.
+
 **Note**: Kumo is not included in Home Assistant as an official integration. Instead, the recommended way to install it is through the [Home Assistant Community Store](https://hacs.xyz/) (HACS).
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=dlarrick&repository=hass-kumo&category=integration)
