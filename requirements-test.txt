@@ -1,3 +1,3 @@
 pytest
-pytest-homeassistant-custom-component
-pykumo>=0.5.5
+pytest-homeassistant[bluetooth]>=2026.12.0
+pykumo==1.0.0

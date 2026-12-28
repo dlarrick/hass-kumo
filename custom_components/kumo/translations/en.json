@@ -8,30 +8,49 @@
     },
     "error": {
       "cannot_connect": "Cannot Connect to KumoCloud, check internet connection",
-      "invalid_auth": "Invalid Credentials, Wrong user or password",
+      "device_token_required": "A device token from the Mitsubishi Comfort mobile app is required for Canadian accounts",
+      "invalid_auth": "Invalid credentials (check username, password, and for Canada your device token)",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
       "user": {
         "data": {
+          "region": "Region",
           "username": "KumoCloud Username (Email Address)",
-          "password": "KumoCloud Password"
+          "password": "KumoCloud Password",
+          "device_token": "Device Token (Canada)"
+        },
+        "data_description": {
+          "region": "Kumo Cloud / Mitsubishi Comfort is for US and Canada market adapters. Defaults from your Home Assistant country; if your country was not detected and you think it should be, please open an issue on GitHub.",
+          "device_token": "Required for Canadian accounts (only needed during initial setup; steady-state operation is 100% local). Capture deviceToken from the Mitsubishi Comfort mobile app login request (see README). Canadian support is community-maintained on a best-effort basis."
         }
       },
       "reauth_confirm": {
         "title": "Reauthenticate KumoCloud",
         "description": "Enter your updated KumoCloud credentials.",
         "data": {
+          "region": "Region",
           "username": "KumoCloud Username (Email Address)",
-          "password": "KumoCloud Password"
+          "password": "KumoCloud Password",
+          "device_token": "Device Token (Canada)"
+        },
+        "data_description": {
+          "region": "Select United States (Comfort V3) or Canada (MESCA /login/v2).",
+          "device_token": "Required for Canadian accounts (leave blank to keep your existing saved device token). Capture deviceToken from the Mitsubishi Comfort mobile app login request (see README)."
         }
       },
       "reconfigure": {
         "title": "Reconfigure KumoCloud",
         "description": "Update your KumoCloud credentials and refresh unit information from KumoCloud.",
         "data": {
+          "region": "Region",
           "username": "KumoCloud Username (Email Address)",
-          "password": "KumoCloud Password"
+          "password": "KumoCloud Password",
+          "device_token": "Device Token (Canada)"
+        },
+        "data_description": {
+          "region": "Select United States (Comfort V3) or Canada (MESCA /login/v2).",
+          "device_token": "Required for Canadian accounts (leave blank to keep your existing saved device token). Capture deviceToken from the Mitsubishi Comfort mobile app login request (see README)."
         }
       },
       "request_ips": {

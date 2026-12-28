@@ -11,14 +11,20 @@ from homeassistant.helpers.device_registry import DeviceEntry
 from . import KumoConfigEntry
 
 TO_REDACT = {
+    "title",
     "username",
     "password",
     "address",
+    "_address",
     "mac",
     "serial",
+    "_serial",
     "cryptoSerial",
     "crypto_serial",
     "token",
+    "device_token",
+    "deviceToken",
+    "device",
     "access",
     "refresh",
 }

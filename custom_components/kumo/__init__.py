@@ -16,6 +16,8 @@ from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import (
     CONF_CONNECT_TIMEOUT,
+    CONF_DEVICE_TOKEN,
+    CONF_REGION,
     CONF_RESPONSE_TIMEOUT,
     CONF_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
@@ -74,12 +76,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: KumoConfigEntry):
     """Setup Kumo Entry"""
     username = entry.data.get(CONF_USERNAME)
     password = entry.data.get(CONF_PASSWORD)
+    region = pykumo.KumoRegion(entry.data.get(CONF_REGION) or pykumo.KumoRegion.US)
+    device_token = entry.data.get(CONF_DEVICE_TOKEN)
 
     # Load cached config if available (migrating from legacy kumo_cache.json once)
     cached_dict = await async_load_kumo_cache(hass)
 
     # Initialize account and try setup (always prefer local cache on startup)
-    account = pykumo.KumoCloudAccount(username, password, kumo_dict=cached_dict)
+    account = pykumo.KumoCloudAccount(
+        username,
+        password,
+        kumo_dict=cached_dict,
+        region=region,
+        device_token=device_token,
+    )
     candidate_ips = hass.data.get(DHCP_DISCOVERED_KEY, {})
 
     # Never run DHCP discovery inline.

@@ -4,10 +4,11 @@ from unittest.mock import MagicMock
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pykumo import KumoRegion
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.kumo import KumoCloudSettings, KumoRuntimeData
-from custom_components.kumo.const import DOMAIN
+from custom_components.kumo.const import CONF_DEVICE_TOKEN, CONF_REGION, DOMAIN
 from custom_components.kumo.diagnostics import (
     async_get_config_entry_diagnostics,
     async_get_device_diagnostics,
@@ -18,13 +19,25 @@ async def test_config_entry_diagnostics_redaction(hass: HomeAssistant):
     """Test sensitive fields are redacted in config entry diagnostics."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={"username": "secret@example.com", "password": "secret-password"},
+        title="secret@example.com",
+        data={
+            "username": "secret@example.com",
+            "password": "secret-password",
+            CONF_REGION: KumoRegion.CANADA.value,
+            CONF_DEVICE_TOKEN: "secret-ca-device-token",
+        },
     )
     entry.add_to_hass(hass)
 
     account = MagicMock()
     account.get_raw_json.return_value = [
-        {"token": "tok-123", "access": "acc-123", "refresh": "ref-123"},
+        {
+            "token": "tok-123",
+            "access": "acc-123",
+            "refresh": "ref-123",
+            "deviceToken": "raw-dev-tok",
+            "device": "echoed-device-tok",
+        },
         {},
         {
             "children": [
@@ -50,13 +63,18 @@ async def test_config_entry_diagnostics_redaction(hass: HomeAssistant):
 
     diag = await async_get_config_entry_diagnostics(hass, entry)
 
+    assert diag["config_entry"]["title"] == "**REDACTED**"
     assert diag["config_entry"]["data"]["username"] == "**REDACTED**"
     assert diag["config_entry"]["data"]["password"] == "**REDACTED**"
+    assert diag["config_entry"]["data"][CONF_DEVICE_TOKEN] == "**REDACTED**"
+    assert diag["config_entry"]["data"][CONF_REGION] == KumoRegion.CANADA.value
 
     raw = diag["kumo_dict"]
     assert raw[0]["token"] == "**REDACTED**"
     assert raw[0]["access"] == "**REDACTED**"
     assert raw[0]["refresh"] == "**REDACTED**"
+    assert raw[0]["deviceToken"] == "**REDACTED**"
+    assert raw[0]["device"] == "**REDACTED**"
     unit = raw[2]["children"][0]["zoneTable"]["SERIAL123"]
     assert unit["label"] == "Living Room"
     assert unit["address"] == "**REDACTED**"
@@ -80,6 +98,8 @@ async def test_device_diagnostics_redaction(hass: HomeAssistant):
     )
 
     pykumo_device = MagicMock()
+    pykumo_device._address = "192.168.1.50"
+    pykumo_device._serial = "SERIAL123"
     pykumo_device.address = "192.168.1.50"
     pykumo_device.password = "unit-b64-password"
     pykumo_device.crypto_serial = "deadbeef01"
@@ -98,6 +118,8 @@ async def test_device_diagnostics_redaction(hass: HomeAssistant):
 
     assert diag["device_info"]["name"] == "Living Room"
     state = diag["pykumo_state"]
+    assert state["_address"] == "**REDACTED**"
+    assert state["_serial"] == "**REDACTED**"
     assert state["address"] == "**REDACTED**"
     assert state["password"] == "**REDACTED**"
     assert state["crypto_serial"] == "**REDACTED**"
