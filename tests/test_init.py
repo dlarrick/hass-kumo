@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.kumo import KumoRuntimeData
 from custom_components.kumo.climate import KumoThermostat

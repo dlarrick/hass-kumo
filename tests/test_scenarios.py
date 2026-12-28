@@ -1,7 +1,7 @@
 from unittest.mock import patch
 from homeassistant.core import HomeAssistant
 from custom_components.kumo.const import DOMAIN
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 
 async def test_scenario_1_cached_info_fine(hass: HomeAssistant):

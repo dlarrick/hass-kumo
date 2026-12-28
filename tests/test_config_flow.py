@@ -108,7 +108,7 @@ async def test_dhcp_discovery(hass: HomeAssistant):
 async def test_dhcp_discovery_already_configured(hass: HomeAssistant):
     """Test DHCP discovery when already configured."""
     from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     entry = MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN, data={})
     entry.add_to_hass(hass)
@@ -140,7 +140,7 @@ async def test_dhcp_discovery_already_configured(hass: HomeAssistant):
 
 async def test_options_flow_timeout_settings(hass: HomeAssistant):
     """Test updating timeout settings via options flow."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -179,7 +179,7 @@ async def test_options_flow_timeout_settings(hass: HomeAssistant):
 
 async def test_options_flow_unit_select_preserves_options(hass: HomeAssistant):
     """Test editing a unit IP via options flow preserves existing options."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     existing_options = {
         "connect_timeout": 2.5,
@@ -262,7 +262,7 @@ async def test_options_flow_unit_select_preserves_options(hass: HomeAssistant):
 
 async def test_reauth_flow(hass: HomeAssistant):
     """Test reauth flow updates credentials and reloads the entry."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -299,7 +299,7 @@ async def test_reauth_flow(hass: HomeAssistant):
 
 async def test_reconfigure_flow(hass: HomeAssistant):
     """Test reconfigure flow updates credentials and merges cached addresses."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     entry = MockConfigEntry(
         domain=DOMAIN,

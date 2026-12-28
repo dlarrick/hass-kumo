@@ -107,3 +107,7 @@ venv.bak/
 # Local planning / roadmap docs
 planning/
 .antigravitycli
+
+# Local scratch / config files
+kumo.png
+server-config.json
