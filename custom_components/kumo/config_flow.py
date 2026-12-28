@@ -7,14 +7,17 @@ from typing import Any
 import voluptuous as vol
 from homeassistant import config_entries, core, exceptions
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import Optional, Required
 from homeassistant.helpers import selector
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from pykumo import KumoCloudAccount
+from pykumo import KumoCloudAccount, KumoRegion
 from requests.exceptions import ConnectionError
 
 from .const import (
     CONF_CONNECT_TIMEOUT,
+    CONF_DEVICE_TOKEN,
     CONF_POST_COMMAND_REFRESH_DELAY,
+    CONF_REGION,
     CONF_RESPONSE_TIMEOUT,
     CONF_SCAN_INTERVAL,
     DEFAULT_POST_COMMAND_REFRESH_DELAY,
@@ -28,6 +31,12 @@ _LOGGER = logging.getLogger(__name__)
 EDIT_KEY = "edit_selection"
 EDIT_TIMEOUT = "Timeouts"
 EDIT_UNITS = "Unit Settings"
+
+_REGION_OPTIONS: list[selector.SelectOptionDict] = [
+    {"value": KumoRegion.US.value, "label": "United States"},
+    {"value": KumoRegion.CANADA.value, "label": "Canada"},
+]
+_US_REGION_COUNTRIES = frozenset({"US", "PR", "VI", "GU", "AS", "MP"})
 
 
 class PlaceholderAccount:
@@ -107,6 +116,107 @@ def _merge_cache_addresses(kumo_cache, cached_json):
     return merged
 
 
+def _default_region_for_hass(hass: core.HomeAssistant) -> str | None:
+    """Return default KumoRegion value for HA's country, or None if unrecognized."""
+    country = hass.config.country
+    if country == "CA":
+        return KumoRegion.CANADA.value
+    if country is None or country in _US_REGION_COUNTRIES:
+        return KumoRegion.US.value
+    return None
+
+
+def _build_credentials_schema(
+    default_region: str | None,
+    default_username: str = "",
+    require_device_token: bool = True,
+) -> vol.Schema:
+    """Build the credentials form schema with conditional Canada device_token.
+
+    Never pre-fills password or device_token defaults so stored secrets are not
+    serialized in flow API responses.
+    """
+    region_key = (
+        vol.Required(CONF_REGION, default=default_region)
+        if default_region is not None
+        else vol.Required(CONF_REGION)
+    )
+    username_key = (
+        vol.Required("username", default=default_username)
+        if default_username
+        else vol.Required("username")
+    )
+    token_marker_cls = Required if require_device_token else Optional
+    token_key = token_marker_cls(
+        CONF_DEVICE_TOKEN,
+        visible={"field": CONF_REGION, "value": KumoRegion.CANADA.value},
+    )
+
+    password_selector = selector.TextSelector(
+        selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+    )
+
+    return vol.Schema(
+        {
+            region_key: selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_REGION_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            username_key: str,
+            vol.Required("password"): password_selector,
+            token_key: password_selector,
+        }
+    )
+
+
+def _build_entry_data(user_input: Mapping[str, Any]) -> dict[str, Any]:
+    """Build normalized config entry data from validated user input."""
+    region = user_input[CONF_REGION]
+    data: dict[str, Any] = {
+        "username": user_input["username"],
+        "password": user_input["password"],
+        CONF_REGION: region,
+    }
+    if region == KumoRegion.CANADA.value:
+        data[CONF_DEVICE_TOKEN] = (user_input.get(CONF_DEVICE_TOKEN) or "").strip()
+    return data
+
+
+def _resolve_region_input(
+    user_input: Mapping[str, Any],
+    errors: dict[str, str],
+    existing_device_token: str | None = None,
+) -> dict[str, Any] | None:
+    """Validate region-specific required fields and resolve stored token fallback."""
+    resolved = dict(user_input)
+    region = resolved[CONF_REGION]
+    if region == KumoRegion.CANADA.value:
+        entered_token = (resolved.get(CONF_DEVICE_TOKEN) or "").strip()
+        effective_token = entered_token or (existing_device_token or "").strip()
+        if not effective_token:
+            errors[CONF_DEVICE_TOKEN] = "device_token_required"
+            return None
+        resolved[CONF_DEVICE_TOKEN] = effective_token
+    else:
+        resolved.pop(CONF_DEVICE_TOKEN, None)
+    return resolved
+
+
+def _build_unit_list(kumo_cache) -> list[dict[str, Any]]:
+    """Build the list of units for IP assignment checks."""
+    return [
+        {
+            "label": _get_unit_label(raw_unit, serial),
+            "ip_address": raw_unit.get("address", "empty") or "empty",
+            "mac": raw_unit.get("mac", "unknown"),
+            "serial": serial,
+        }
+        for serial, raw_unit in _iter_zone_units(kumo_cache)
+    ]
+
+
 # ── Validation ──────────────────────────────────────────────
 
 
@@ -117,8 +227,15 @@ async def validate_input(hass: core.HomeAssistant, data):
     """
     # Collect DHCP-discovered IPs
     candidate_ips = hass.data.get(DHCP_DISCOVERED_KEY, {})
+    region = data[CONF_REGION]
+    device_token = (data.get(CONF_DEVICE_TOKEN) or "").strip() or None
 
-    account = KumoCloudAccount(data["username"], data["password"])
+    account = KumoCloudAccount(
+        data["username"],
+        data["password"],
+        region=region,
+        device_token=device_token,
+    )
     try:
         result = await hass.async_add_executor_job(
             account.try_setup, candidate_ips, True
@@ -169,64 +286,63 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input=None):
         """Handle the initial step."""
-        data_schema = {
-            vol.Required("username"): str,
-            vol.Required("password"): str,
-        }
-        errors = {}
+        errors: dict[str, str] = {}
+        default_region = _default_region_for_hass(self.hass)
+        default_username = ""
+        self._reconfigure_entry = None
+        self._reconfigure_data = None
+
         if user_input is not None:
+            default_region = user_input[CONF_REGION]
+            default_username = user_input.get("username", "")
+
             # Set unique ID to the domain for the actual config entry.
             await self.async_set_unique_id(DOMAIN)
             self._abort_if_unique_id_configured()
 
-            try:
-                info = await validate_input(self.hass, user_input)
-                account = info["account"]
+            resolved_input = _resolve_region_input(user_input, errors)
+            if resolved_input is not None:
+                try:
+                    info = await validate_input(self.hass, resolved_input)
+                    account = info["account"]
 
-                self.kumo_cache = await self.hass.async_add_executor_job(
-                    account.get_raw_json
-                )
-                self.user_account_setup = user_input
-                self.title = info["title"]
-
-                # Merge cached addresses so manually-configured IPs aren't lost
-                cached_json = await async_load_kumo_cache(self.hass)
-                if cached_json and _merge_cache_addresses(self.kumo_cache, cached_json):
-                    _LOGGER.info("Merged IP addresses from existing cache")
-
-                # Build unit list
-                self.units = []
-                for serial, raw_unit in _iter_zone_units(self.kumo_cache):
-                    self.units.append(
-                        {
-                            "label": _get_unit_label(raw_unit, serial),
-                            "ip_address": raw_unit.get("address", "empty") or "empty",
-                            "mac": raw_unit.get("mac", "unknown"),
-                            "serial": serial,
-                        }
+                    self.kumo_cache = await self.hass.async_add_executor_job(
+                        account.get_raw_json
                     )
+                    self.user_account_setup = _build_entry_data(resolved_input)
+                    self.title = info["title"]
 
-                ip_addresses = [u["ip_address"] for u in self.units]
-                if "empty" in ip_addresses:
-                    return await self.async_step_request_ips()
-                await async_save_kumo_cache(self.hass, self.kumo_cache)
-                return self.async_create_entry(
-                    title=info["title"],
-                    data={
-                        "username": user_input["username"],
-                        "password": user_input["password"],
-                    },
-                )
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except InvalidAuth:
-                errors["base"] = "invalid_auth"
-            except Exception:  # pylint: disable=broad-except
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
+                    # Merge cached addresses so manually-configured IPs aren't lost
+                    cached_json = await async_load_kumo_cache(self.hass)
+                    if cached_json and _merge_cache_addresses(
+                        self.kumo_cache, cached_json
+                    ):
+                        _LOGGER.info("Merged IP addresses from existing cache")
+
+                    self.units = _build_unit_list(self.kumo_cache)
+                    if any(u["ip_address"] == "empty" for u in self.units):
+                        return await self.async_step_request_ips()
+                    await async_save_kumo_cache(self.hass, self.kumo_cache)
+                    return self.async_create_entry(
+                        title=info["title"],
+                        data=self.user_account_setup,
+                    )
+                except CannotConnect:
+                    errors["base"] = "cannot_connect"
+                except InvalidAuth:
+                    errors["base"] = "invalid_auth"
+                except Exception:  # pylint: disable=broad-except
+                    _LOGGER.exception("Unexpected exception")
+                    errors["base"] = "unknown"
 
         return self.async_show_form(
-            step_id="user", data_schema=vol.Schema(data_schema), errors=errors
+            step_id="user",
+            data_schema=_build_credentials_schema(
+                default_region=default_region,
+                default_username=default_username,
+                require_device_token=True,
+            ),
+            errors=errors,
         )
 
     async def async_step_request_ips(self, user_input=None):
@@ -241,17 +357,18 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             for label, ip_addr in user_input.items():
                 _set_unit_fields(self.kumo_cache, label, address=ip_addr)
             await async_save_kumo_cache(self.hass, self.kumo_cache)
+            if getattr(self, "_reconfigure_entry", None) is not None:
+                return self.async_update_reload_and_abort(
+                    self._reconfigure_entry,
+                    data=self._reconfigure_data,
+                )
             return self.async_create_entry(
                 title=self.title,
-                data={
-                    "username": self.user_account_setup["username"],
-                    "password": self.user_account_setup["password"],
-                },
+                data=self.user_account_setup,
             )
         return self.async_show_form(
             step_id="request_ips",
             data_schema=vol.Schema(data_schema),
-            description_placeholders=self.user_account_setup,
         )
 
     async def async_step_reauth(
@@ -266,36 +383,50 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Confirm reauthentication with updated KumoCloud credentials."""
         reauth_entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
+        default_region = reauth_entry.data.get(CONF_REGION) or KumoRegion.US.value
+        default_username = reauth_entry.data.get("username", "")
+        existing_device_token = reauth_entry.data.get(CONF_DEVICE_TOKEN) or None
 
         if user_input is not None:
-            try:
-                await validate_input(self.hass, user_input)
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except InvalidAuth:
-                errors["base"] = "invalid_auth"
-            except Exception:  # pylint: disable=broad-except
-                _LOGGER.exception("Unexpected exception during reauth")
-                errors["base"] = "unknown"
-            else:
-                return self.async_update_reload_and_abort(
-                    reauth_entry,
-                    data_updates={
-                        "username": user_input["username"],
-                        "password": user_input["password"],
-                    },
-                )
+            default_region = user_input[CONF_REGION]
+            default_username = user_input.get("username", default_username)
+
+            resolved_input = _resolve_region_input(
+                user_input, errors, existing_device_token=existing_device_token
+            )
+            if resolved_input is not None:
+                try:
+                    info = await validate_input(self.hass, resolved_input)
+                    account = info["account"]
+                    new_cache = await self.hass.async_add_executor_job(
+                        account.get_raw_json
+                    )
+                    cached_json = await async_load_kumo_cache(self.hass)
+                    if cached_json:
+                        _merge_cache_addresses(new_cache, cached_json)
+                    await async_save_kumo_cache(self.hass, new_cache)
+                except CannotConnect:
+                    errors["base"] = "cannot_connect"
+                except InvalidAuth:
+                    errors["base"] = "invalid_auth"
+                except Exception:  # pylint: disable=broad-except
+                    _LOGGER.exception("Unexpected exception during reauth")
+                    errors["base"] = "unknown"
+                else:
+                    updated_data = dict(reauth_entry.data)
+                    updated_data.pop(CONF_DEVICE_TOKEN, None)
+                    updated_data.update(_build_entry_data(resolved_input))
+                    return self.async_update_reload_and_abort(
+                        reauth_entry,
+                        data=updated_data,
+                    )
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        "username",
-                        default=reauth_entry.data.get("username", ""),
-                    ): str,
-                    vol.Required("password"): str,
-                }
+            data_schema=_build_credentials_schema(
+                default_region=default_region,
+                default_username=default_username,
+                require_device_token=existing_device_token is None,
             ),
             errors=errors,
         )
@@ -306,45 +437,56 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Handle reconfiguration of KumoCloud account credentials."""
         reconfigure_entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
+        default_region = reconfigure_entry.data.get(CONF_REGION) or KumoRegion.US.value
+        default_username = reconfigure_entry.data.get("username", "")
+        existing_device_token = reconfigure_entry.data.get(CONF_DEVICE_TOKEN) or None
 
         if user_input is not None:
-            try:
-                info = await validate_input(self.hass, user_input)
-                account = info["account"]
-                new_cache = await self.hass.async_add_executor_job(account.get_raw_json)
-                cached_json = await async_load_kumo_cache(self.hass)
-                if cached_json:
-                    _merge_cache_addresses(new_cache, cached_json)
-                await async_save_kumo_cache(self.hass, new_cache)
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except InvalidAuth:
-                errors["base"] = "invalid_auth"
-            except Exception:  # pylint: disable=broad-except
-                _LOGGER.exception("Unexpected exception during reconfigure")
-                errors["base"] = "unknown"
-            else:
-                return self.async_update_reload_and_abort(
-                    reconfigure_entry,
-                    data_updates={
-                        "username": user_input["username"],
-                        "password": user_input["password"],
-                    },
-                )
+            default_region = user_input[CONF_REGION]
+            default_username = user_input.get("username", default_username)
+
+            resolved_input = _resolve_region_input(
+                user_input, errors, existing_device_token=existing_device_token
+            )
+            if resolved_input is not None:
+                try:
+                    info = await validate_input(self.hass, resolved_input)
+                    account = info["account"]
+                    new_cache = await self.hass.async_add_executor_job(
+                        account.get_raw_json
+                    )
+                    cached_json = await async_load_kumo_cache(self.hass)
+                    if cached_json:
+                        _merge_cache_addresses(new_cache, cached_json)
+                except CannotConnect:
+                    errors["base"] = "cannot_connect"
+                except InvalidAuth:
+                    errors["base"] = "invalid_auth"
+                except Exception:  # pylint: disable=broad-except
+                    _LOGGER.exception("Unexpected exception during reconfigure")
+                    errors["base"] = "unknown"
+                else:
+                    updated_data = dict(reconfigure_entry.data)
+                    updated_data.pop(CONF_DEVICE_TOKEN, None)
+                    updated_data.update(_build_entry_data(resolved_input))
+                    self.kumo_cache = new_cache
+                    self.units = _build_unit_list(new_cache)
+                    if any(u["ip_address"] == "empty" for u in self.units):
+                        self._reconfigure_entry = reconfigure_entry
+                        self._reconfigure_data = updated_data
+                        return await self.async_step_request_ips()
+                    await async_save_kumo_cache(self.hass, new_cache)
+                    return self.async_update_reload_and_abort(
+                        reconfigure_entry,
+                        data=updated_data,
+                    )
 
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        "username",
-                        default=reconfigure_entry.data.get("username", ""),
-                    ): str,
-                    vol.Required(
-                        "password",
-                        default=reconfigure_entry.data.get("password", ""),
-                    ): str,
-                }
+            data_schema=_build_credentials_schema(
+                default_region=default_region,
+                default_username=default_username,
+                require_device_token=existing_device_token is None,
             ),
             errors=errors,
         )
