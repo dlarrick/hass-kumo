@@ -5,12 +5,17 @@ from unittest.mock import MagicMock, patch
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from pykumo import KumoRegion
+from pykumo import CanadaAppVersion, KumoRegion
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.kumo import KumoRuntimeData
 from custom_components.kumo.climate import KumoThermostat
-from custom_components.kumo.const import CONF_DEVICE_TOKEN, CONF_REGION, DOMAIN
+from custom_components.kumo.const import (
+    CONF_CANADA_APP_VERSION,
+    CONF_DEVICE_TOKEN,
+    CONF_REGION,
+    DOMAIN,
+)
 from custom_components.kumo.coordinator import KumoDataUpdateCoordinator
 
 
@@ -64,9 +69,20 @@ async def test_runtime_data_and_unload(hass: HomeAssistant):
 
 
 @pytest.mark.parametrize(
-    ("entry_data", "expected_region", "expected_token"),
+    ("entry_data", "expected_region", "expected_token", "expected_app_version"),
     [
-        ({"username": "us@example.com", "password": "p"}, KumoRegion.US, None),
+        ({"username": "us@example.com", "password": "p"}, KumoRegion.US, None, None),
+        (
+            {
+                "username": "ca@example.ca",
+                "password": "p",
+                CONF_REGION: KumoRegion.CANADA.value,
+                CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_2_0.value,
+            },
+            KumoRegion.CANADA,
+            None,
+            CanadaAppVersion.V2_2_0.value,
+        ),
         (
             {
                 "username": "ca@example.ca",
@@ -76,13 +92,30 @@ async def test_runtime_data_and_unload(hass: HomeAssistant):
             },
             KumoRegion.CANADA,
             "tok-ca",
+            None,
+        ),
+        (
+            {
+                "username": "ca@example.ca",
+                "password": "p",
+                CONF_REGION: KumoRegion.CANADA.value,
+                CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_28_5.value,
+                CONF_DEVICE_TOKEN: "tok-ca",
+            },
+            KumoRegion.CANADA,
+            "tok-ca",
+            CanadaAppVersion.V2_28_5.value,
         ),
     ],
 )
 async def test_setup_passes_region_and_device_token(
-    hass: HomeAssistant, entry_data, expected_region, expected_token
+    hass: HomeAssistant,
+    entry_data,
+    expected_region,
+    expected_token,
+    expected_app_version,
 ):
-    """Test legacy entries default to US and Canadian entries forward region/token."""
+    """Test legacy entries default to US and Canadian entries forward region/app_version/token."""
     with (
         patch("custom_components.kumo.pykumo.KumoCloudAccount") as mock_account_cls,
         patch(
@@ -109,6 +142,7 @@ async def test_setup_passes_region_and_device_token(
             kumo_dict=None,
             region=expected_region,
             device_token=expected_token,
+            canada_app_version=expected_app_version,
         )
         await hass.config_entries.async_unload(entry.entry_id)
 

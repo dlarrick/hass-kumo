@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from . import KumoConfigEntry
+from .const import CONF_DEVICE_TOKEN
 
 TO_REDACT = {
     "title",
@@ -39,6 +40,7 @@ async def async_get_config_entry_diagnostics(
     # Redact config entry and raw account JSON
     return {
         "config_entry": async_redact_data(entry.as_dict(), TO_REDACT),
+        "has_device_token": bool(entry.data.get(CONF_DEVICE_TOKEN)),
         "kumo_dict": async_redact_data(account.get_raw_json(), TO_REDACT),
     }
 

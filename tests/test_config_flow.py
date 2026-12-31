@@ -2,13 +2,20 @@
 
 from unittest.mock import patch
 
+import pytest
+import requests
 import voluptuous as vol
 from homeassistant import config_entries, data_entry_flow
 from homeassistant.core import HomeAssistant
-from pykumo import KumoRegion
+from pykumo import CanadaAppVersion, CanadaLoginError, KumoRegion
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.kumo.const import CONF_DEVICE_TOKEN, CONF_REGION, DOMAIN
+from custom_components.kumo.const import (
+    CONF_CANADA_APP_VERSION,
+    CONF_DEVICE_TOKEN,
+    CONF_REGION,
+    DOMAIN,
+)
 
 
 async def test_user_form(hass: HomeAssistant):
@@ -82,18 +89,30 @@ async def test_user_form_success(hass: HomeAssistant):
 
 
 async def test_user_form_defaults_region_from_ha_country(hass: HomeAssistant):
-    """Test region defaults from hass.config.country and device_token is conditional."""
+    """Test region defaults from hass.config.country and Canada fields are conditional."""
     hass.config.country = "CA"
     result_ca = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     schema_keys_ca = {k.schema: k for k in result_ca["data_schema"].schema}
     assert schema_keys_ca[CONF_REGION].default() == KumoRegion.CANADA.value
-    assert isinstance(schema_keys_ca[CONF_DEVICE_TOKEN], data_entry_flow.Required)
-    assert schema_keys_ca[CONF_DEVICE_TOKEN].visible == {
+    assert isinstance(schema_keys_ca[CONF_CANADA_APP_VERSION], data_entry_flow.Optional)
+    assert (
+        schema_keys_ca[CONF_CANADA_APP_VERSION].default()
+        == CanadaAppVersion.V2_2_0.value
+    )
+    assert schema_keys_ca[CONF_CANADA_APP_VERSION].visible == {
         "field": CONF_REGION,
         "value": KumoRegion.CANADA.value,
     }
+    assert isinstance(schema_keys_ca[CONF_DEVICE_TOKEN], data_entry_flow.Optional)
+    assert schema_keys_ca[CONF_DEVICE_TOKEN].visible == [
+        {"field": CONF_REGION, "value": KumoRegion.CANADA.value},
+        {
+            "field": CONF_CANADA_APP_VERSION,
+            "value": CanadaAppVersion.V2_28_5.value,
+        },
+    ]
 
     hass.config.country = "US"
     result_us = await hass.config_entries.flow.async_init(
@@ -123,45 +142,270 @@ async def test_user_form_defaults_region_from_ha_country(hass: HomeAssistant):
     schema_keys_de = {k.schema: k for k in result_de["data_schema"].schema}
     assert schema_keys_de[CONF_REGION].default is vol.UNDEFINED
 
-    # Submitting blank device_token preserves selected region & username on re-render
-    result_err = await hass.config_entries.flow.async_configure(
-        result_de["flow_id"],
-        {
-            CONF_REGION: KumoRegion.CANADA.value,
-            "username": "traveler@example.ca",
-            "password": "pw",
-            CONF_DEVICE_TOKEN: "   ",
-        },
-    )
+    # Failed login preserves selected region, username, and app_version without secrets
+    with patch(
+        "custom_components.kumo.config_flow.KumoCloudAccount"
+    ) as mock_account_cls:
+        mock_account = mock_account_cls.return_value
+        mock_account.try_setup.return_value = False
+        mock_account.last_canada_error = CanadaLoginError.INVALID_DEVICE_TOKEN
+        result_err = await hass.config_entries.flow.async_configure(
+            result_de["flow_id"],
+            {
+                CONF_REGION: KumoRegion.CANADA.value,
+                "username": "traveler@example.ca",
+                "password": "pw",
+                CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_28_5.value,
+                CONF_DEVICE_TOKEN: "deviceToken",
+            },
+        )
     assert result_err["type"] == data_entry_flow.FlowResultType.FORM
-    assert result_err["errors"] == {CONF_DEVICE_TOKEN: "device_token_required"}
+    assert result_err["errors"] == {CONF_DEVICE_TOKEN: "invalid_device_token"}
     err_keys = {k.schema: k for k in result_err["data_schema"].schema}
     assert err_keys[CONF_REGION].default() == KumoRegion.CANADA.value
     assert err_keys["username"].default() == "traveler@example.ca"
+    assert err_keys[CONF_CANADA_APP_VERSION].default() == CanadaAppVersion.V2_28_5.value
     assert err_keys["password"].default is vol.UNDEFINED
     assert err_keys[CONF_DEVICE_TOKEN].default is vol.UNDEFINED
 
 
-async def test_user_form_canada_requires_device_token(hass: HomeAssistant):
-    """Test Canadian setup rejects missing/blank device_token without calling cloud."""
+@pytest.mark.parametrize(
+    ("app_version", "submitted_token", "expected_token"),
+    [
+        (CanadaAppVersion.V2_2_0.value, None, None),
+        (CanadaAppVersion.V2_2_0.value, "ignored-token", None),
+        (CanadaAppVersion.V2_28_5.value, None, None),
+        (CanadaAppVersion.V2_28_5.value, "   ", None),
+        (CanadaAppVersion.V2_28_5.value, "  tok-ca-123  ", "tok-ca-123"),
+    ],
+)
+async def test_user_form_canada_three_valid_states(
+    hass: HomeAssistant, app_version, submitted_token, expected_token
+):
+    """Test Canadian setup supports 2.2.0 (no token), 2.28.5 (blank), and 2.28.5 (token)."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
-    with patch("custom_components.kumo.config_flow.KumoCloudAccount") as mock_account:
+    user_input = {
+        CONF_REGION: KumoRegion.CANADA.value,
+        "username": "ca@example.ca",
+        "password": "ca-password",
+        CONF_CANADA_APP_VERSION: app_version,
+    }
+    if submitted_token is not None:
+        user_input[CONF_DEVICE_TOKEN] = submitted_token
+
+    with (
+        patch(
+            "custom_components.kumo.config_flow.KumoCloudAccount"
+        ) as mock_account_cls,
+        patch(
+            "custom_components.kumo.config_flow.async_load_kumo_cache",
+            return_value=None,
+        ),
+        patch("custom_components.kumo.config_flow.async_save_kumo_cache"),
+        patch("custom_components.kumo.async_setup_entry", return_value=True),
+    ):
+        mock_account = mock_account_cls.return_value
+        mock_account.try_setup.return_value = True
+        mock_account.get_raw_json.return_value = [{}, {}, {"children": []}]
+
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+        await hass.async_block_till_done()
+
+    assert result2["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    mock_account_cls.assert_called_once_with(
+        "ca@example.ca",
+        "ca-password",
+        region=KumoRegion.CANADA.value,
+        device_token=expected_token,
+        canada_app_version=app_version,
+    )
+    expected_data = {
+        "username": "ca@example.ca",
+        "password": "ca-password",
+        CONF_REGION: KumoRegion.CANADA.value,
+        CONF_CANADA_APP_VERSION: app_version,
+    }
+    if expected_token is not None:
+        expected_data[CONF_DEVICE_TOKEN] = expected_token
+    assert result2["data"] == expected_data
+
+
+@pytest.mark.parametrize(
+    ("canada_error", "expected_errors"),
+    [
+        (
+            CanadaLoginError.INVALID_DEVICE_TOKEN,
+            {CONF_DEVICE_TOKEN: "invalid_device_token"},
+        ),
+        (CanadaLoginError.CANNOT_CONNECT, {"base": "cannot_connect"}),
+        (CanadaLoginError.INVALID_AUTH, {"base": "invalid_auth"}),
+        (CanadaLoginError.SERVER_REJECTED, {"base": "server_rejected"}),
+        (CanadaLoginError.INVALID_RESPONSE, {"base": "invalid_response"}),
+        (CanadaLoginError.NO_DEVICES, {"base": "no_devices"}),
+    ],
+)
+async def test_user_form_canada_failure_shapes(
+    hass: HomeAssistant, canada_error, expected_errors
+):
+    """Test every categorized Canadian login failure maps to a clean UI error."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch(
+        "custom_components.kumo.config_flow.KumoCloudAccount"
+    ) as mock_account_cls:
+        mock_account = mock_account_cls.return_value
+        mock_account.try_setup.return_value = False
+        mock_account.last_canada_error = canada_error
+
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {
                 CONF_REGION: KumoRegion.CANADA.value,
                 "username": "ca@example.ca",
                 "password": "ca-password",
-                CONF_DEVICE_TOKEN: "   ",
+                CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_28_5.value,
             },
         )
 
     assert result2["type"] == data_entry_flow.FlowResultType.FORM
-    assert result2["errors"] == {CONF_DEVICE_TOKEN: "device_token_required"}
-    mock_account.assert_not_called()
+    assert result2["errors"] == expected_errors
+
+
+@pytest.mark.parametrize(
+    ("post_kwargs", "user_extra", "expected_errors"),
+    [
+        (
+            {"side_effect": requests.exceptions.Timeout("timed out")},
+            {CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_2_0.value},
+            {"base": "cannot_connect"},
+        ),
+        (
+            {
+                "return_value": type(
+                    "R",
+                    (),
+                    {
+                        "ok": True,
+                        "status_code": 302,
+                        "text": "",
+                        "content": b"",
+                        "headers": {},
+                    },
+                )()
+            },
+            {CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_2_0.value},
+            {"base": "cannot_connect"},
+        ),
+        (
+            {
+                "return_value": type(
+                    "R",
+                    (),
+                    {
+                        "ok": False,
+                        "status_code": 401,
+                        "text": "denied",
+                        "content": b"denied",
+                        "headers": {},
+                    },
+                )()
+            },
+            {CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_2_0.value},
+            {"base": "invalid_auth"},
+        ),
+        (
+            {
+                "return_value": type(
+                    "R",
+                    (),
+                    {
+                        "ok": False,
+                        "status_code": 500,
+                        "text": "err",
+                        "content": b"err",
+                        "headers": {},
+                    },
+                )()
+            },
+            {CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_28_5.value},
+            {"base": "server_rejected"},
+        ),
+        (
+            {
+                "return_value": type(
+                    "R",
+                    (),
+                    {
+                        "ok": True,
+                        "status_code": 200,
+                        "text": "<html>bad</html>",
+                        "content": b"<html>bad</html>",
+                        "headers": {"Content-Type": "text/html"},
+                    },
+                )()
+            },
+            {CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_2_0.value},
+            {"base": "invalid_response"},
+        ),
+        (
+            {
+                "return_value": type(
+                    "R",
+                    (),
+                    {
+                        "ok": True,
+                        "status_code": 200,
+                        "text": "[]",
+                        "content": b"[]",
+                        "headers": {"Content-Type": "application/json"},
+                    },
+                )()
+            },
+            {CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_2_0.value},
+            {"base": "no_devices"},
+        ),
+        (
+            {},
+            {
+                CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_28_5.value,
+                CONF_DEVICE_TOKEN: "deviceToken",
+            },
+            {CONF_DEVICE_TOKEN: "invalid_device_token"},
+        ),
+    ],
+)
+async def test_user_form_canada_end_to_end_failure_reporting(
+    hass: HomeAssistant, post_kwargs, user_extra, expected_errors
+):
+    """End-to-end test from pykumo Canada HTTP failure shapes to ConfigFlow errors."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch(
+        "pykumo.py_kumo_cloud_account_canada.requests.post", **post_kwargs
+    ) as mock_post:
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_REGION: KumoRegion.CANADA.value,
+                "username": "ca@example.ca",
+                "password": "ca-password",
+                **user_extra,
+            },
+        )
+        if not post_kwargs:
+            mock_post.assert_not_called()
+
+    assert result2["type"] == data_entry_flow.FlowResultType.FORM
+    assert result2["errors"] == expected_errors
 
 
 async def test_user_form_canada_success_and_request_ips(hass: HomeAssistant):
@@ -212,6 +456,7 @@ async def test_user_form_canada_success_and_request_ips(hass: HomeAssistant):
                 CONF_REGION: KumoRegion.CANADA.value,
                 "username": "ca@example.ca",
                 "password": "ca-password",
+                CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_28_5.value,
                 CONF_DEVICE_TOKEN: "  tok-ca-123  ",
             },
         )
@@ -225,6 +470,7 @@ async def test_user_form_canada_success_and_request_ips(hass: HomeAssistant):
             "ca-password",
             region=KumoRegion.CANADA.value,
             device_token="tok-ca-123",
+            canada_app_version=CanadaAppVersion.V2_28_5.value,
         )
 
         result3 = await hass.config_entries.flow.async_configure(
@@ -238,6 +484,7 @@ async def test_user_form_canada_success_and_request_ips(hass: HomeAssistant):
         "username": "ca@example.ca",
         "password": "ca-password",
         CONF_REGION: KumoRegion.CANADA.value,
+        CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_28_5.value,
         CONF_DEVICE_TOKEN: "tok-ca-123",
     }
     mock_save.assert_called_once()
@@ -525,10 +772,10 @@ async def test_reconfigure_flow(hass: HomeAssistant):
     assert new_cache[2]["children"][0]["zoneTable"]["S1"]["address"] == "1.2.3.4"
 
 
-async def test_reauth_flow_canada_reuses_token_and_switch_to_us_clears(
+async def test_reauth_flow_canada_omits_blank_token_and_switch_to_us_clears(
     hass: HomeAssistant,
 ):
-    """Test Canadian reauth does not pre-fill secrets, reuses blank token, and clears on US."""
+    """Test Canadian reauth infers 2.28.5 for legacy token entries, omits blank token, and clears on US."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=DOMAIN,
@@ -547,12 +794,16 @@ async def test_reauth_flow_canada_reuses_token_and_switch_to_us_clears(
 
     schema_keys = {k.schema: k for k in result["data_schema"].schema}
     assert schema_keys[CONF_REGION].default() == KumoRegion.CANADA.value
+    # Legacy 1.1.0b1 entry with saved token defaults dropdown to 2.28.5
+    assert (
+        schema_keys[CONF_CANADA_APP_VERSION].default() == CanadaAppVersion.V2_28_5.value
+    )
     # Secrets must NOT be pre-filled in schema defaults
     assert schema_keys["password"].default is vol.UNDEFINED
     assert schema_keys[CONF_DEVICE_TOKEN].default is vol.UNDEFINED
     assert isinstance(schema_keys[CONF_DEVICE_TOKEN], data_entry_flow.Optional)
 
-    # 1) Leaving device_token blank reuses stored token and saves refreshed cache
+    # 1) Leaving device_token blank omits token completely (does not reuse old token)
     new_cache = [{}, {}, {"children": [{"zoneTable": {"S1": {"address": ""}}}]}]
     old_cache = [{}, {}, {"children": [{"zoneTable": {"S1": {"address": "1.2.3.4"}}}]}]
     with (
@@ -576,6 +827,7 @@ async def test_reauth_flow_canada_reuses_token_and_switch_to_us_clears(
                 CONF_REGION: KumoRegion.CANADA.value,
                 "username": "ca@example.ca",
                 "password": "new-password",
+                CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_28_5.value,
             },
         )
         await hass.async_block_till_done()
@@ -586,13 +838,15 @@ async def test_reauth_flow_canada_reuses_token_and_switch_to_us_clears(
         "ca@example.ca",
         "new-password",
         region=KumoRegion.CANADA.value,
-        device_token="old-token",
+        device_token=None,
+        canada_app_version=CanadaAppVersion.V2_28_5.value,
     )
-    assert entry.data[CONF_DEVICE_TOKEN] == "old-token"
+    assert entry.data[CONF_CANADA_APP_VERSION] == CanadaAppVersion.V2_28_5.value
+    assert CONF_DEVICE_TOKEN not in entry.data
     mock_save.assert_called_once()
     assert new_cache[2]["children"][0]["zoneTable"]["S1"]["address"] == "1.2.3.4"
 
-    # 2) Switching from Canada to US clears device_token and passes None
+    # 2) Switching from Canada to US clears canada_app_version and device_token
     result3 = await entry.start_reauth_flow(hass)
     with (
         patch(
@@ -622,15 +876,17 @@ async def test_reauth_flow_canada_reuses_token_and_switch_to_us_clears(
         "us-password",
         region=KumoRegion.US.value,
         device_token=None,
+        canada_app_version=None,
     )
     assert entry.data[CONF_REGION] == KumoRegion.US.value
+    assert CONF_CANADA_APP_VERSION not in entry.data
     assert CONF_DEVICE_TOKEN not in entry.data
 
 
 async def test_reconfigure_flow_canada_missing_ip_chains_request_ips(
     hass: HomeAssistant,
 ):
-    """Test Canadian reconfigure reuses blank token and prompts for missing unit IP."""
+    """Test Canadian reconfigure switching to 2.2.0 clears saved token and prompts for missing IP."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=DOMAIN,
@@ -638,6 +894,7 @@ async def test_reconfigure_flow_canada_missing_ip_chains_request_ips(
             "username": "ca@example.ca",
             "password": "old-password",
             CONF_REGION: KumoRegion.CANADA.value,
+            CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_28_5.value,
             CONF_DEVICE_TOKEN: "saved-token",
         },
     )
@@ -647,6 +904,9 @@ async def test_reconfigure_flow_canada_missing_ip_chains_request_ips(
     assert result["type"] == data_entry_flow.FlowResultType.FORM
     assert result["step_id"] == "reconfigure"
     schema_keys = {k.schema: k for k in result["data_schema"].schema}
+    assert (
+        schema_keys[CONF_CANADA_APP_VERSION].default() == CanadaAppVersion.V2_28_5.value
+    )
     assert schema_keys["password"].default is vol.UNDEFINED
     assert schema_keys[CONF_DEVICE_TOKEN].default is vol.UNDEFINED
 
@@ -692,11 +952,20 @@ async def test_reconfigure_flow_canada_missing_ip_chains_request_ips(
                 CONF_REGION: KumoRegion.CANADA.value,
                 "username": "ca@example.ca",
                 "password": "new-password",
+                CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_2_0.value,
             },
         )
         assert result2["type"] == data_entry_flow.FlowResultType.FORM
         assert result2["step_id"] == "request_ips"
         assert not result2.get("description_placeholders")
+
+        mock_account_cls.assert_called_once_with(
+            "ca@example.ca",
+            "new-password",
+            region=KumoRegion.CANADA.value,
+            device_token=None,
+            canada_app_version=CanadaAppVersion.V2_2_0.value,
+        )
 
         result3 = await hass.config_entries.flow.async_configure(
             result2["flow_id"],
@@ -707,7 +976,8 @@ async def test_reconfigure_flow_canada_missing_ip_chains_request_ips(
     assert result3["type"] == data_entry_flow.FlowResultType.ABORT
     assert result3["reason"] == "reconfigure_successful"
     assert entry.data[CONF_REGION] == KumoRegion.CANADA.value
-    assert entry.data[CONF_DEVICE_TOKEN] == "saved-token"
+    assert entry.data[CONF_CANADA_APP_VERSION] == CanadaAppVersion.V2_2_0.value
+    assert CONF_DEVICE_TOKEN not in entry.data
     mock_save.assert_called_once()
     assert (
         new_cache[2]["children"][0]["zoneTable"]["SER_NEW"]["address"] == "192.168.2.99"

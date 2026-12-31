@@ -8,8 +8,11 @@
     },
     "error": {
       "cannot_connect": "Cannot Connect to KumoCloud, check internet connection",
-      "device_token_required": "A device token from the Mitsubishi Comfort mobile app is required for Canadian accounts",
-      "invalid_auth": "Invalid credentials (check username, password, and for Canada your device token)",
+      "invalid_auth": "Invalid credentials (check username, password, and for Canada your App Version / optional Device Token)",
+      "invalid_device_token": "Invalid device token format. Leave blank to test without a token, or paste the raw deviceToken value without extra quotes or newlines.",
+      "server_rejected": "KumoCloud rejected the login request. For Canada, try another App Version / Device Token combination, check the Home Assistant log for the HTTP status code, and report results on GitHub issue #232.",
+      "invalid_response": "KumoCloud returned an unreadable response. Check the Home Assistant log for details and report results on GitHub issue #232.",
+      "no_devices": "Login succeeded, but KumoCloud returned no usable indoor units (or missing local credentials). Check the Home Assistant log and report results on GitHub issue #232.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
@@ -18,11 +21,13 @@
           "region": "Region",
           "username": "KumoCloud Username (Email Address)",
           "password": "KumoCloud Password",
-          "device_token": "Device Token (Canada)"
+          "canada_app_version": "Canada Login App Version (Beta Test)",
+          "device_token": "Device Token (Canada, optional)"
         },
         "data_description": {
           "region": "Kumo Cloud / Mitsubishi Comfort is for US and Canada market adapters. Defaults from your Home Assistant country; if your country was not detected and you think it should be, please open an issue on GitHub.",
-          "device_token": "Required for Canadian accounts (only needed during initial setup; steady-state operation is 100% local). Capture deviceToken from the Mitsubishi Comfort mobile app login request (see README). Canadian support is community-maintained on a best-effort basis."
+          "canada_app_version": "Beta test: please try 2.2.0 first (no Device Token needed). If you are able to test 2.28.5 with Device Token left blank or filled in, please report which combinations work or fail on GitHub issue dlarrick/hass-kumo#232. Canadian support is community-maintained on a best-effort basis.",
+          "device_token": "Optional for 2.28.5 (leave blank to test without a token; only needed during initial setup). If login fails without a token, capture deviceToken from the Mitsubishi Comfort mobile app login request (see README) and report your findings on GitHub issue #232."
         }
       },
       "reauth_confirm": {
@@ -32,11 +37,13 @@
           "region": "Region",
           "username": "KumoCloud Username (Email Address)",
           "password": "KumoCloud Password",
-          "device_token": "Device Token (Canada)"
+          "canada_app_version": "Canada Login App Version (Beta Test)",
+          "device_token": "Device Token (Canada, optional)"
         },
         "data_description": {
           "region": "Select United States (Comfort V3) or Canada (MESCA /login/v2).",
-          "device_token": "Required for Canadian accounts (leave blank to keep your existing saved device token). Capture deviceToken from the Mitsubishi Comfort mobile app login request (see README)."
+          "canada_app_version": "Beta test: try 2.2.0 first (no Device Token needed), or test 2.28.5 with or without a Device Token and report results on GitHub issue dlarrick/hass-kumo#232.",
+          "device_token": "Optional for 2.28.5. Leaving this blank omits deviceToken from the login request so you can test tokenless login; paste a captured deviceToken if required (see README)."
         }
       },
       "reconfigure": {
@@ -46,11 +53,13 @@
           "region": "Region",
           "username": "KumoCloud Username (Email Address)",
           "password": "KumoCloud Password",
-          "device_token": "Device Token (Canada)"
+          "canada_app_version": "Canada Login App Version (Beta Test)",
+          "device_token": "Device Token (Canada, optional)"
         },
         "data_description": {
           "region": "Select United States (Comfort V3) or Canada (MESCA /login/v2).",
-          "device_token": "Required for Canadian accounts (leave blank to keep your existing saved device token). Capture deviceToken from the Mitsubishi Comfort mobile app login request (see README)."
+          "canada_app_version": "Beta test: try 2.2.0 first (no Device Token needed), or test 2.28.5 with or without a Device Token and report results on GitHub issue dlarrick/hass-kumo#232.",
+          "device_token": "Optional for 2.28.5. Leaving this blank omits deviceToken from the login request so you can test tokenless login; paste a captured deviceToken if required (see README)."
         }
       },
       "request_ips": {
