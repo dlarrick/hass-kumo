@@ -19,12 +19,12 @@ Mitubishi Kumo Cloud (Kumo for short) is a custom component for Home Assistant t
 ## Current Status
 Mitsubishi has once again made changes that prevent us from retrieving local-control credentials from the cloud service (Comfort) in the US (see [#78](https://github.com/dlarrick/pykumo/issues/78) and [#233](https://github.com/dlarrick/hass-kumo/issues/233) / [#230](https://github.com/dlarrick/hass-kumo/issues/230)).
 
-As of `hass-kumo` **v1.1.0** (`pykumo` **1.0.0**), community-maintained support for **Canadian** accounts is included, using Mitsubishi Electric Sales Canada's `/login/v2` endpoint (`mesca-prod.kumocloud.com`) with an app-issued `deviceToken` supplied for initial setup. See [Canadian Accounts](#canadian-accounts-community-supported--best-effort) below.
+As of `hass-kumo` **v1.1.0** (`pykumo` **1.1.0**), community-maintained support for **Canadian** accounts is included, using Mitsubishi Electric Sales Canada's `/login/v2` endpoint (`mesca-prod.kumocloud.com`). Try the default `2.2.0` mode first (no `deviceToken` required); `2.28.5` with an optional mobile `deviceToken` is also available. See [Canadian Accounts](#canadian-accounts-community-supported--best-effort) below.
 
 What does this mean for you?
 * **Existing US users:** If it's working for you, **don't change anything** (especially not network-related) and **safeguard your `.storage/kumo.cache` / `kumo_cache.json` file**.
 * **New US users (or newly added units):** You are out of luck for retrieving new local credentials from the US Comfort cloud. I recommend the [esp32 route](https://github.com/dlarrick/hass-kumo/issues/190) if you have the technical skills.
-* **Canadian users:** Initial local-credential retrieval works by selecting **Region: Canada** and supplying the `deviceToken` captured from the Mitsubishi Comfort mobile app (only needed during initial setup). **Back up `.storage/kumo.cache` immediately** once setup succeeds!
+* **Canadian users:** Initial local-credential retrieval works by selecting **Region: Canada** (try the default `2.2.0` mode without a `deviceToken` first; `2.28.5` with an optional captured `deviceToken` is also supported). **Back up `.storage/kumo.cache` immediately** once setup succeeds!
 * If you are a new user and are OK with a cloud-based integration, consider [ha_kumo_ws](https://github.com/EnumC/ha_kumo_ws).
 
 ## Installation
@@ -49,7 +49,7 @@ Configure Kumo using the Home Assistant user interface.
 1. In Home Assistant, go to Settings ➤ Devices & Services ➤ Integrations, and click **➕ Add Integration**.
 2. Search for "Kumo" and select the **Kumo** item.
 3. Confirm your **Region** (automatically defaulted from your Home Assistant country under *Settings ➤ System ➤ General* for Canada and the US/territories; other countries must pick explicitly), and enter your KumoCloud username (email address) and password.
-   - **Canadian accounts only:** When **Canada** is selected, an additional **Device Token (Canada)** field appears. Paste the `deviceToken` captured from the Mitsubishi Comfort mobile app (see [Canadian Accounts](#canadian-accounts-community-supported--best-effort) below).
+   - **Canadian accounts only:** When **Canada** is selected, a **Canada Login App Version** dropdown appears (default **`2.2.0`**, which requires **no** `deviceToken`). If you switch to **`2.28.5`**, an optional **Device Token (Canada)** field also appears (see [Canadian Accounts](#canadian-accounts-community-supported--best-effort) below).
 4. Click **Submit** to enable the integration and begin device discovery.
 5. Once discovery is complete:
    - You'll be prompted to assign a room (Area in Home Assistant terminology) for all discovered devices.
@@ -60,24 +60,29 @@ Configure Kumo using the Home Assistant user interface.
 > [!WARNING]
 > **Important disclaimer:** The maintainer of `hass-kumo` and `pykumo` lives in the United States, does **not** have a Canadian Mitsubishi account or access to `mesca-prod.kumocloud.com`, and has **no way to test, diagnose, or fix** Canadian cloud login issues. Canadian support is strictly community-maintained on a best-effort basis (see [#232](https://github.com/dlarrick/hass-kumo/issues/232) and [pykumo#62](https://github.com/dlarrick/pykumo/issues/62)). **If Mitsubishi Canada changes its API or this breaks for you, you get to keep both broken pieces — pull requests are welcome!**
 
-#### Why Canadian accounts need a Device Token
-Canadian Mitsubishi accounts authenticate against `https://mesca-prod.kumocloud.com/login/v2` (the Kumo Cloud v2 backend still used in Canada) rather than the US Comfort V3 backend. That endpoint requires a mobile-app installation `deviceToken` in addition to your email and password, and returns each unit's local-control `password` and `cryptoSerial` directly in the login response.
+#### Canadian login modes (Beta Testing)
+Canadian Mitsubishi accounts authenticate against `https://mesca-prod.kumocloud.com/login/v2` (the Kumo Cloud v2 backend still used in Canada) rather than the US Comfort V3 backend, and `/login/v2` returns each unit's local-control `password` and `cryptoSerial` directly in the login response.
 
-#### Step 1: Capture your `deviceToken` (only needed during initial setup)
+Community reports show that `appVersion` `2.2.0` works **without** a `deviceToken` for at least some Canadian accounts, while `2.28.5` was previously captured with a mobile `deviceToken`. During beta testing, the Canada setup form exposes three combinations—please try them and report which ones succeed or fail (along with any logged HTTP status code) on [#232](https://github.com/dlarrick/hass-kumo/issues/232):
+1. **`2.2.0`** *(default — try first)*: Legacy JSON format, omits `deviceToken` completely. No proxy capture needed.
+2. **`2.28.5` with Device Token left blank**: Mobile app format, omits `deviceToken` completely.
+3. **`2.28.5` with Device Token supplied**: Mobile app format with a captured `deviceToken` (see below).
+
+#### Step 1: Run initial setup in Home Assistant
+1. Add the **Kumo** integration and ensure **Region** is set to **Canada** (pre-selected automatically if your Home Assistant country is Canada).
+2. Enter your account email and password with **Canada Login App Version** set to **`2.2.0`** (default) and click **Submit**.
+3. If your indoor unit's local IP address is not automatically discovered via DHCP, enter the unit's local IP address when prompted (and configure a DHCP reservation on your router).
+
+#### Optional fallback: Capturing a `deviceToken` (only if tokenless login fails)
 1. Install the **Mitsubishi Comfort** mobile app on your phone and log in to your Canadian account.
 2. Capture the app's HTTPS login traffic using a local intercepting proxy (such as [mitmproxy](https://mitmproxy.org/)).
 3. Find the `POST https://mesca-prod.kumocloud.com/login/v2` request body and copy the `deviceToken` value.
-   - You can paste either the raw token string or the `deviceToken:<value>` snippet; `pykumo` normalizes it automatically.
+   - Select **`2.28.5`** in Home Assistant and paste either the raw token string or the `deviceToken:<value>` snippet; `pykumo` normalizes it automatically.
 
 > [!CAUTION]
 > **Never post raw HAR files, proxy captures, or `deviceToken` values in GitHub issues, discussions, or pull requests.** They contain your account password, `deviceToken`, session tokens, local adapter `password`s, `cryptoSerial` values, and local MAC/IP addresses. Always redact those fields before sharing logs. (Home Assistant's built-in **Download Diagnostics** redacts `device_token`, `deviceToken`, `device`, `password`, and `cryptoSerial` automatically.)
 
-#### Step 2: Run initial setup in Home Assistant
-1. Add the **Kumo** integration and ensure **Region** is set to **Canada** (pre-selected automatically if your Home Assistant country is Canada).
-2. Enter your account email, password, and captured **Device Token (Canada)**.
-3. If your indoor unit's local IP address is not automatically discovered via DHCP, enter the unit's local IP address when prompted (and configure a DHCP reservation on your router).
-
-#### Step 3: Back up `.storage/kumo.cache` immediately
+#### Step 2: Back up `.storage/kumo.cache` immediately
 - **Steady state is 100% local:** Once initial setup writes your units' `password` and `cryptoSerial` to `.storage/kumo.cache`, Home Assistant talks directly to your Wi-Fi adapters over your LAN on every restart and poll—**the Canadian cloud server and `deviceToken` are not contacted or required again** unless you lose your cache, add new indoor units, or run **Reconfigure**.
 - **Guard your cache:** Mitsubishi Canada could migrate `mesca-prod.kumocloud.com` to the Comfort V3 backend at any time, just like Mitsubishi US did. Keep a backup of `.storage/kumo.cache` (it is included in standard Home Assistant backups). If you ever need to restore credentials manually, use **Configure ➤ Unit Settings** to enter each unit's `ip_address`, `password` (base64), and `cryptoSerial` (hex).
 - **Known caveats:** Canadian login has been field-tested primarily on single-unit setups; multi-zone and Kumo Station accounts are supported via recursive `zoneTable` extraction but are community-tested.

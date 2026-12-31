@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import (
+    CONF_CANADA_APP_VERSION,
     CONF_CONNECT_TIMEOUT,
     CONF_DEVICE_TOKEN,
     CONF_REGION,
@@ -78,6 +79,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: KumoConfigEntry):
     password = entry.data.get(CONF_PASSWORD)
     region = pykumo.KumoRegion(entry.data.get(CONF_REGION) or pykumo.KumoRegion.US)
     device_token = entry.data.get(CONF_DEVICE_TOKEN)
+    canada_app_version = (
+        entry.data.get(CONF_CANADA_APP_VERSION)
+        if region == pykumo.KumoRegion.CANADA
+        else None
+    )
 
     # Load cached config if available (migrating from legacy kumo_cache.json once)
     cached_dict = await async_load_kumo_cache(hass)
@@ -89,6 +95,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: KumoConfigEntry):
         kumo_dict=cached_dict,
         region=region,
         device_token=device_token,
+        canada_app_version=canada_app_version,
     )
     candidate_ips = hass.data.get(DHCP_DISCOVERED_KEY, {})
 

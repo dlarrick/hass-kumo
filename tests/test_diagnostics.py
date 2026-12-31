@@ -4,11 +4,16 @@ from unittest.mock import MagicMock
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from pykumo import KumoRegion
+from pykumo import CanadaAppVersion, KumoRegion
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.kumo import KumoCloudSettings, KumoRuntimeData
-from custom_components.kumo.const import CONF_DEVICE_TOKEN, CONF_REGION, DOMAIN
+from custom_components.kumo.const import (
+    CONF_CANADA_APP_VERSION,
+    CONF_DEVICE_TOKEN,
+    CONF_REGION,
+    DOMAIN,
+)
 from custom_components.kumo.diagnostics import (
     async_get_config_entry_diagnostics,
     async_get_device_diagnostics,
@@ -24,6 +29,7 @@ async def test_config_entry_diagnostics_redaction(hass: HomeAssistant):
             "username": "secret@example.com",
             "password": "secret-password",
             CONF_REGION: KumoRegion.CANADA.value,
+            CONF_CANADA_APP_VERSION: CanadaAppVersion.V2_28_5.value,
             CONF_DEVICE_TOKEN: "secret-ca-device-token",
         },
     )
@@ -68,6 +74,11 @@ async def test_config_entry_diagnostics_redaction(hass: HomeAssistant):
     assert diag["config_entry"]["data"]["password"] == "**REDACTED**"
     assert diag["config_entry"]["data"][CONF_DEVICE_TOKEN] == "**REDACTED**"
     assert diag["config_entry"]["data"][CONF_REGION] == KumoRegion.CANADA.value
+    assert (
+        diag["config_entry"]["data"][CONF_CANADA_APP_VERSION]
+        == CanadaAppVersion.V2_28_5.value
+    )
+    assert diag["has_device_token"] is True
 
     raw = diag["kumo_dict"]
     assert raw[0]["token"] == "**REDACTED**"
